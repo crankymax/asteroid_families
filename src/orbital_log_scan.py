@@ -172,7 +172,7 @@ def plot_orbital_escapes(results_dir: Path, project_dir: Path, asteroid_track_na
     :param asteroid_track_names: asteroids to plot, e.g. from clone_loss_track_names
     :return: None
     """
-    xlabel_time = 'Years after start of simulation [$10^9 ~ yr$]'
+    xlabel_time = 'Years after start of simulation [$10^7 ~ yr$]'
 
     # Read the escaped asteroids file
     ea_mmc3 = read_escapees(project_dir)
@@ -233,4 +233,4 @@ if __name__ == '__main__':
     print(f"Escaped asteroids:{escaped_c} Total simulated {simulated_c} "
           f"\nFraction escaped:{escaped_c/simulated_c}")
     print(f'Average run time {datetime.timedelta(seconds=avg_runtime)}')
-    plot_orbital_escapes(cl_results_dir, cl_project_dir, clone_loss_track_names(cl_project_dir))
+    plot_orbital_escapes(cl_results_dir, cl_project_dir, clone_loss_track_names(cl_project_dir, 1,0.5))
