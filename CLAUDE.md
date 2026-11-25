@@ -14,7 +14,7 @@ The code is the `asteroid_sim` package in `src/asteroid_sim/`, installed editabl
 
 Environment: conda env `rbnd2` (`~/miniforge3/envs/rbnd2`, REBOUND 5, Python 3.13). Target the latest stable Python and REBOUND 5 only; no backward compatibility (no REBOUND 3/4 APIs such as particle hashes, `configure_box`, `save()` or `calculate_energy()`). REBOUND 5 can't read `.bin` files written by older versions. Runs are local (multiprocessor Mac); PBS support exists but isn't a priority.
 
-The old flat modules in `src/*.py`, `bash/` and `test/` are retired: the package doesn't use them and they aren't kept compatible.
+The old flat modules (`src/*.py`, `bash/`, `test/`) were deleted on 2026-11-25 and are only in git history. The notebooks in `jupyter_notebooks/` still expect the old `escaped_asteroids.h5` and need porting to `scan/escapes.h5`.
 
 ## Pipeline
 

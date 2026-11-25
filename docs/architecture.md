@@ -248,7 +248,6 @@ The main logs record every 10⁴ yr, which is too coarse for mean-motion resonan
     `LocalBackend`, including a check that a run stopped for walltime and resumed matches a continuous
     run bitwise, and extension of a completed run;
   - the PBS scripts are tested through `DryRunBackend`.
-  - The old `test/` directory belongs to the retired modules.
 
 ## Implementation status
 
@@ -263,7 +262,7 @@ The main logs record every 10⁴ yr, which is too coarse for mean-motion resonan
 | 7. Attribution from resonances and secular frequencies, using follow-up data | to do |
 
 The old flat modules in `src/` (`rebound_run_sim.py`, `prepare_clones.py`, …), `bash/` and `test/`
-are no longer used by the package and can be deleted once nothing else needs them.
+were deleted on 2026-11-25; they remain in git history.
 
 ## Decisions
 
