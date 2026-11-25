@@ -4,43 +4,54 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-Simulates asteroid families from the Asteroid Families Portal (AFP) with REBOUND on the UniSQ HPC cluster (Fawkes, PBS scheduler), then finds clones that escape the family's orbital region. Built as an MSC6001 dissertation project. There is no packaging, build step, or linter config; modules in `src/` import each other by bare name (e.g. `from sim_creation import ...`), so `src/` must be on the path / the working directory.
+A private research project: simulate asteroid families (from the Asteroid Families Portal, AFP) or lists of asteroids with REBOUND, find particles that leave the family's orbital region, and work out what disrupted them. The design, the settled decisions and the implementation status are in `docs/architecture.md`; read it before structural changes.
 
-Local Python env: conda env `rbnd2` (`~/miniforge3/envs/rbnd2`, REBOUND 5, Python 3.13). The code targets REBOUND 5 only; don't add compatibility with REBOUND 3/4 (no particle hashes, `configure_box`, `collision_resolve_keep_sorted`, `save()` or `calculate_energy()`). REBOUND 5 can't read `.bin` files written by older versions. On the cluster, jobs use `module load python/3.9.13-gcc...`, so keep code Python 3.9 compatible. Key deps: `rebound`, `h5py`, `pandas` (with PyTables for HDF), `numpy`, `matplotlib`, `requests`.
+The code is the `asteroid_sim` package in `src/asteroid_sim/`, installed editable:
 
-## Pipeline (end to end)
+```
+~/miniforge3/envs/rbnd2/bin/python -m pip install -e '.[dev]'
+```
 
-1. **Project creation (local)** — a per-family script (`euterpe_fam.py`, `semele_fam.py`, `luthera_ast.py`) is copied from a template and edited (base dir, family name/ID, active bodies, particles per sim). Its `simulation_project()`:
-   - creates `<family>_ast/{inputs,results,console,plots}`
-   - downloads AFP members/proper elements and the Gallardo 2-body MMR atlas (`parse_afp_family.py`)
-   - fetches ephemerides from JPL Horizons (`horizons_api.py`), cached as HDF in the project dir
-   - builds a base Mercurius sim from Horizons at JD2451544.5 (`sim_creation.py`; Ceres mass set manually, `N_active` = number of actives, `testparticle_type = 1`)
-   - `prepare_clones.create_clones()` spreads each asteroid's clone particles round-robin across N copies of the base sim and writes `inputs/sim_NNNNN.bin`, `inputs/sim_actives.bin`, a family sim, and `inputs/clone_assignments.h5` (maps `ast_name` → `sim_no`, `particle_number`).
-2. **Run on cluster** — `manage_runs.py` builds PBS job scripts as strings and pipes them to `qsub`. Each job runs `rebound_run_sim.py <sim_no|actives> <int_length_years> <project_dir> <max_walltime_hours>`.
-3. **Status / reruns** — `determine_status.py <project_dir> [report]` checks inputs/results for missing, truncated (<1 KB) or short-integrated sims. It deletes bad outputs so they restart, unless `report` is passed. The resulting list of sim numbers goes to `manage_runs.py <rerun_file> <project_dir>`.
-4. **Scan** — `orbital_log_scan.py <clone_assignments.h5> <results_dir> <project_dir>` (run through `bash/orbital_log_scan` via qsub) flags particles leaving the a/e/i bounds hard-coded at the top of the file and writes `escaped_asteroids.h5` into the project dir.
-5. **Analysis** — copy `escaped_asteroids.h5` locally into the top project dir and use the notebooks in `jupyter_notebooks/` (copied into the project's `notebooks/`).
+Environment: conda env `rbnd2` (`~/miniforge3/envs/rbnd2`, REBOUND 5, Python 3.13). Target the latest stable Python and REBOUND 5 only; no backward compatibility (no REBOUND 3/4 APIs such as particle hashes, `configure_box`, `save()` or `calculate_energy()`). REBOUND 5 can't read `.bin` files written by older versions. Runs are local (multiprocessor Mac); PBS support exists but isn't a priority.
 
-## Simulation run/restart semantics (`rebound_run_sim.py`)
+The old flat modules in `src/*.py`, `bash/` and `test/` are retired: the package doesn't use them and they aren't kept compatible.
 
-- Sim numbers get zero-padded to 5 digits (`sim_00042.bin`); `actives` is the special planets-only sim (it logs every particle from index 1 instead of from `N_active`).
-- Output per sim: `results/pvals_NNNNN.h5` (datasets `integration_time_values`, `sim_energy_values`, `particle_values[time, particle, 11]` = x,y,z,vx,vy,vz,a,e,inc,omega,Omega, `particle_names[time, particle]` = REBOUND particle name in that row as bytes, empty if the row is empty; attrs `simulation`, `int_length`, `start_index`, `clock_time`) and `results/sim_NNNNN_fin.bin`.
-- Walltime-aware: integration stops early with a safety margin (30 min, or 5% for short walltimes) and saves; if a `pvals` file exists, rerunning the same command resumes from `start_index`. `start_index == 0` in a saved log means "completed", and that is the only state where rerunning with a larger `int_length` extends the time array. Extending an unfinished run raises.
-- Rows in `particle_values` shift when a particle is removed (open boundary or merge), so match rows by `particle_names`, not position. Sims with no test particles (`N_active >= N`, e.g. the early escapees sims) log every particle from index 1.
-- REBOUND 5 can corrupt particle names when one Python process loads more than one simulation file. `run_sim` checks the names after loading and raises if they're wrong, so run each sim in its own process (PBS does; locally use `multiprocessing.Pool(maxtasksperchild=1)`).
-- Time units: years × 2π (REBOUND G=1 units). The number of log points comes from the magnitude of `int_length`.
-- `store_config` builds paths as `f'{base_dir}results/'`, so `project_dir` arguments need a trailing slash.
+## Pipeline
+
+A project is a directory with a `project.json` (`config.py` dataclasses; keys starting with `_` are comments, unknown keys are errors). Each step reads earlier files and writes its own:
+
+```
+python -m asteroid_sim init <dir> [--family-id 1303 | --names 1303 2004YR21]
+python -m asteroid_sim subjects <dir>   # 1) inputs/subjects.h5, actives.h5, ephemerides.h5 (only step using the network)
+python -m asteroid_sim build <dir>      # 2) inputs/sim_NNNNN.bin, sim_actives.bin, assignments.h5
+python -m asteroid_sim status <dir>     #    pending | partial | complete | corrupt
+python -m asteroid_sim run <dir> [--backend local|pbs|dryrun]   # 3) results/pvals_*.h5, sim_*_fin.bin
+python -m asteroid_sim scan <dir>       # 4) scan/events.h5, scan/escapes.h5
+```
+
+Steps 5 (attribution) and 6 (follow-up child projects) aren't implemented yet.
+
+## Conventions that matter
+
+- `schema.py` is the one definition of file names, columns, log value indices and particle names; `units.py` of unit conversions. Don't copy constants into other modules.
+- Particle names are `"<ast_name>|<clone_id>"`. `clone_id` 0 = nominal, 1–64 = sigma clones (`particles.sigma_signs` decodes the ± pattern), 65+ = random draws. Active bodies use plain names with no `|`. Downstream code finds particles by name, never by row.
+- Sigma clones are `X ± sX` (absolute 1σ from Horizons).
+- Time: REBOUND G=1 units, years × 2π. Config and output tables use years (`*_yr`).
+
+## Run/restart semantics (`run/integrate.py`)
+
+- Sim designations are zero-padded to 5 digits (`00042`); `actives` is the planets-only sim.
+- Every body except the Sun is logged in every sim. Log `results/pvals_<desig>.h5`: datasets `integration_time_values`, `sim_energy_values`, `particle_values[time, row, 11]` (x,y,z,vx,vy,vz,a,e,inc,omega,Omega), `particle_names[time, row]` (bytes, empty when the row is empty); attrs `simulation`, `int_length` (yr), `start_index`, `clock_time`, `sim_time_yr`, `rebound_version`, `rebound_githash`.
+- Rows shift when a particle is removed (open boundary or merge), so match rows by `particle_names` (`scan.runlog.RunLog.track`).
+- Walltime-aware: stops with a safety margin and saves; rerunning resumes from `start_index`. `start_index == 0` means completed, and only a completed run can be extended to a longer `int_length`.
+- Log and final sim are written to `.tmp` files and renamed; `status.recover_interrupted_save` completes or rolls back an interrupted save.
+- Corrupt logs are renamed `*.suspect-<time>.*` and recorded in `results/suspect_logs.csv`, never deleted; the sim restarts from its input.
+- REBOUND 5 can corrupt particle names when one Python process loads more than one simulation file. Names are checked after loading. Run each sim in its own process (`LocalBackend` uses a `spawn` Pool with `maxtasksperchild=1`); in tests, load sim files in a subprocess.
 
 ## Tests
 
-Tests in `test/` are unittest/pytest integration tests. They point at real simulation data through relative paths like `../../asteroid_data/...` or `/Volumes/fua/...` and will fail without that data. Run them from `test/` with `src` on the path:
-
 ```
-cd test && PYTHONPATH=../src python -m pytest test_run_sim.py::TestSimulation::test_one_shot
+~/miniforge3/envs/rbnd2/bin/python -m pytest
 ```
 
-`test/qsub` is a stub (`cat -`) passed as `cmd='./qsub'` so `manage_runs` job submission prints the generated PBS script instead of submitting it.
-
-## Cluster specifics
-
-PBS project code, job names, email, queue and the `module load` line are hard-coded in `bash/*` and in the job templates in `manage_runs.py`. Update them for each family/run. Job scripts `cd asteroid_sim/` and expect the `src/` modules and project dirs to sit together there on the cluster.
+Tests in `tests/` are offline: `tests/conftest.py` builds a tiny project from synthetic actives and subjects, and `tests/fixtures/horizons_1303.txt` is a saved Horizons response. The end-to-end tests run short integrations through `LocalBackend` (a couple of seconds). PBS scripts are tested through `DryRunBackend`.

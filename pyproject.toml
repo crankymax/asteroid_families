@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "asteroid_sim"
+version = "0.2.0"
+description = "Simulate asteroid families with REBOUND and attribute orbital disruption"
+requires-python = ">=3.13"
+dependencies = [
+    "rebound>=5",
+    "numpy",
+    "pandas",
+    "tables",
+    "h5py",
+    "requests",
+]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[project.scripts]
+asteroid-sim = "asteroid_sim.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["asteroid_sim*"]
+
+[tool.setuptools.package-data]
+"asteroid_sim.run" = ["templates/*.sh"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
