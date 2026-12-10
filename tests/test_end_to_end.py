@@ -83,3 +83,19 @@ def test_cli_status_and_dryrun(tiny_project, capsys):
     assert main(['run', str(tiny_project.dir), '--backend', 'dryrun']) == 0
     out = capsys.readouterr().out
     assert '#PBS -J 0-3' in out and 'run-one' in out
+
+
+def test_collision_merges_after_loading(tiny_project):
+    """REBOUND doesn't save collision_resolve, so a sim loaded from file must have it set again"""
+    from asteroid_sim.build.actives import build_base_sim, read_actives
+    build_project(tiny_project)
+    sim = build_base_sim(tiny_project.config, read_actives(tiny_project))
+    jup = sim.particles['Jupiter']
+    # Three Jupiter radii out, falling straight in
+    sim.add(x=jup.x + 3 * jup.r, y=jup.y, z=jup.z, vx=jup.vx - 0.01, vy=jup.vy, vz=jup.vz, name='impactor|0')
+    sim.save_to_file(str(tiny_project.sim_input('00000')), delete_file=True)
+
+    backend = LocalBackend(1)
+    backend.submit([RunTask(str(tiny_project.dir), '00000', 2000.0, 100.0)])
+    assert backend.results['00000'] == (True, '')
+    assert 'impactor|0' not in RunLog(tiny_project.log('00000')).particle_names()

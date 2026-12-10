@@ -20,16 +20,23 @@ import numpy as np
 import rebound
 
 from .. import schema
+from ..config import IntegratorConfig
 from ..project import Project
 from ..units import sim_to_yr, yr_to_sim
 from .status import recover_interrupted_save
 
 
-def load_sim(path: Path) -> rebound.Simulation:
+def load_sim(path: Path, icfg: IntegratorConfig) -> rebound.Simulation:
+    """
+    Load a sim for integration. REBOUND doesn't save function pointers, and collision_resolve is one:
+    a loaded sim raises rebound.Collision instead of merging, so it's set again from the config.
+    """
     with warnings.catch_warnings():
-        # REBOUND warns on every load; this package sets no function pointers
+        # REBOUND warns on every load; collision_resolve is the only function pointer this package sets
         warnings.filterwarnings('ignore', message='You have to reset function pointers')
-        return rebound.Simulation(str(path))
+        sim = rebound.Simulation(str(path))
+    sim.collision_resolve = icfg.collision_resolve
+    return sim
 
 
 def log_steps(int_length_yr: float, steps) -> int:
@@ -77,7 +84,7 @@ def load_state(project: Project, desig: str, int_length_yr: float) -> dict:
     log_file = project.log(desig)
     if log_file.exists():
         return _resume_state(project, desig, log_file, int_length_yr)
-    sim = load_sim(project.sim_input(desig))
+    sim = load_sim(project.sim_input(desig), project.config.integrator)
     check_particle_names(sim)
     n_rows = sim.N - schema.FIRST_LOGGED_PARTICLE
     n_steps = log_steps(int_length_yr, project.config.log.steps)
@@ -102,7 +109,7 @@ def _resume_state(project: Project, desig: str, log_file: Path, int_length_yr: f
         if int_length_yr < state['int_length']:
             raise RuntimeError(f"Sim {desig} already ran {state['int_length']:.3e} yr")
         _extend(state, int_length_yr)
-    sim = load_sim(project.sim_fin(desig))
+    sim = load_sim(project.sim_fin(desig), project.config.integrator)
     # The saved sim matches the last logged step (index -1 when the run completed)
     last_names = [n.decode() for n in state['names'][state['start_index'] - 1]]
     check_particle_names(sim, last_names)
